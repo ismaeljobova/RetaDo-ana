@@ -1,0 +1,644 @@
+---
+title: "AltitudeRetam"
+output: html_document
+date: "2026-02-16"
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r paquetes, include=FALSE}
+library(dplyr)
+library(treeclim)
+library(tidyr)
+library(dplR)
+library(readxl)
+library(ggplot2)
+library(cowplot)
+library(metR)
+source("Anatomy_function.R")
+
+```
+
+```{r datos, include=FALSE}
+TRW <- list()
+TRW$Dendro_Pino <-  read_xls("EDAD-CREC-PINO.xls", sheet = "CRECIMIENTOS-PINOS")
+TRW$Dendro_Retama <-  read.rwl("DORM.rwl")
+TRW$Dendro_Enebro <- read_xls("EDAD-CREC-ENEBRO.xls", sheet = "CREC.ENEBRO")
+TRW$Dendro_Sabina <- read_xls("EDAD-CREC-SABINA.xls", sheet = "CREC.SABINA")
+isotopos <- read_xlsx("ISOTOPOS_PIN_RET_Brutos_26enero2026 .xlsx", sheet = "MUESTRAS")
+clima <- read_xlsx("clima_Donana.xlsx")
+##cojo lluvias desde 1990 hasta actualidad
+SPEI <- read.csv("SPEI.csv")
+
+
+
+```
+
+```{r escojo los 24 individuos mas viejos y estadisticos, include=FALSE}
+#escojo ese numero ya que el pino es limitante en ese numero para tener un n similar
+x <- 0
+while(x < length(TRW)){
+  x <- x +1
+  age_indv <- colSums(!is.na(TRW[[x]]))
+  age_indv <- print(sort(age_indv, decreasing = T))
+  age_indv <- names(age_indv)[1:min(25, length(age_indv))]
+  TRW[[x]] <- TRW[[x]][,age_indv]
+  print(colSums(!is.na(TRW[[x]])))
+}
+rm(x)
+age_indv <- lapply(TRW, function(x){
+  x <- colSums(!is.na(x))
+  print(paste0("media ", mean(x), " se ", se(x)))
+  
+  return(x)
+})
+##elimino el enebro 13342
+TRW$Dendro_Enebro$`ENE-13342` <- NULL
+
+TRW_plot <- lapply(TRW, function(x){
+  x <- pivot_longer( cols = colnames(x)[colnames(x) != "Year"],
+              names_to = "indv",
+              values_to = "TRW",
+              data = x)
+  
+  return(x)
+})
+TRW_plot <- bind_rows(TRW_plot, .id = "species")
+ggplot()+
+  geom_boxplot(data= as.data.frame(TRW_plot), aes(x= species, y= as.numeric(TRW)))
+```
+
+```{r BAI, include=FALSE}
+
+#######Se cogieron 2 radios, solo veo 1 #######hemos cogido el centro en todos los cores?¿
+TRW$Dendro_Retama$Year <- rownames(TRW$Dendro_Retama)
+BAI <- lapply(TRW, function(x){
+  x <- as.data.frame(x)
+rownames(x) <- x$Year
+x$Year <- NULL
+BAI <-  bai.in(x)
+BAI$year <-  rownames(BAI)
+BAI_data <- pivot_longer( cols = colnames(BAI)[colnames(BAI) != "year"],
+              names_to = "indv",
+              values_to = "BAI",
+              data = BAI)
+BAI_data <- as.data.frame(BAI_data)
+####Hago mean y SE de las especies
+return(BAI_data)
+})
+
+BAI_mean_se <- lapply(BAI, function(x){BAI <- aggregate(x, BAI ~ year,  FUN = function(x) c(mean = mean(x), se = se(x)))
+BAI <- do.call(data.frame, BAI)})
+BAI_mean_se$Dendro_Pino$specie <- "Pinus_Pinea"
+BAI_mean_se$Dendro_Retama$specie <- "Retama_monosperma"
+BAI_mean_se$Dendro_Enebro$specie <- "Enebro"
+BAI_mean_se$Dendro_Sabina$specie <- "Sabina"
+BAI_mean_se <- do.call(rbind, Map(data.frame, BAI_mean_se))
+BAI_mean_se$specie <-factor(BAI_mean_se$specie, levels = c("Retama_monosperma", "Pinus_Pinea", "Enebro","Sabina"))
+Plot_BAI <- ggplot()+
+  geom_errorbar(data= BAI_mean_se, aes(x=as.numeric(year), ymin=as.numeric(BAI.mean)-as.numeric(BAI.se), ymax=as.numeric(BAI.mean)+ as.numeric(BAI.se), colour = specie), width=0.4, alpha = 0.3, show.legend = F)+
+  geom_line(data = as.data.frame(BAI_mean_se), aes(x=as.numeric(year), y=BAI.mean, colour = specie), show.legend = F)+
+  geom_point(data = as.data.frame(BAI_mean_se), aes(x=as.numeric(year), y=BAI.mean, colour = specie), show.legend = F)+
+  theme(panel.background = element_rect(fill = "white"),axis.text = element_text(colour = "black",size=14),
+         axis.ticks.length.y = unit(.2, "cm"), 
+         axis.ticks.length.x = unit(.2, "cm"),
+         axis.line.x = element_line(colour="black"),
+         axis.line.y = element_line(colour="black"),
+         axis.title.x = element_text(size=14),
+         axis.title.y = element_text(size=14))+
+   scale_y_continuous(expand = c(0,0), name = "BAI (mm^2)")+
+  scale_x_continuous(limits = c(1972,2023), name = "year")+
+  facet_wrap(~ specie, ncol = 1, scales= "free")+
+  scale_color_manual(values = c("#458B00","#8B5A2B", "#FF8C00","#EE2C2C" ))
+Plot_BAI
+
+
+BAI <- bind_rows(BAI, .id = "specie")
+library(multcompView)
+aov_bai <- aov(data = BAI, formula = BAI ~ specie)
+summary(aov_bai)
+tukey <- TukeyHSD(aov_bai)
+multcompLetters4(aov_bai, tukey)
+
+
+
+ggplot()+
+  geom_boxplot(data= as.data.frame(BAI), aes(x= specie, y= log(as.numeric(BAI)), fill= specie), show.legend = F)+
+  scale_fill_manual(values = c("#FF8C00","#8B5A2B","#458B00","#EE2C2C" ))+
+  theme(panel.background = element_rect(fill = "white"),axis.text = element_text(colour = "black",size=14),
+         axis.ticks.length.y = unit(.2, "cm"), 
+         axis.ticks.length.x = unit(.2, "cm"),
+         axis.line.x = element_line(colour="black"),
+         axis.line.y = element_line(colour="black"),
+         axis.title.x = element_text(size=14),
+         axis.title.y = element_text(size=14))
+
+aggregate(data = BAI, BAI ~ specie,  FUN = function(x) c(mean = mean(x), se = se(x)))
+```
+
+```{r RWI y cronologia, include=FALSE}
+reportrwl <- lapply(TRW, function(x){
+  x <- as.data.frame(x)
+  rownames(x) <- x$Year
+  rownames(x) <- as.numeric(rownames(x))
+  x$Year <- NULL
+  class(x) <- c("rwl", "data.frame")
+  autocorrelacion <-  rwl.stats(x)
+  print(paste0("la sensibiliad de los datos es ", sens1(x), "la autocorrelacion es  ", mean(autocorrelacion$ar1)  ))
+   x <- rwl.report(x)
+   return(x)})
+
+###a partir de 2008 en retama, 2000 en pino, 1988 en enebro y 1984 en sabina se pueden sacar el RWI porque cambia el EPS a minimo 0.75
+RWI <- lapply(TRW, function(y){
+    y <- as.data.frame(y)
+    rownames(y) <- y$Year
+    y$Year <- NULL
+  y <- detrend(y, method="Spline", nyrs=10, return.info=T)
+  y<-y$series
+  RWI_plot  <- y
+  RWI_plot$year <- rownames(RWI_plot)
+    RWI_plot <- pivot_longer( cols = colnames(RWI_plot)[colnames(RWI_plot) != "year"],
+              names_to = "indv",
+              values_to = "RWI",
+              data = RWI_plot)
+    print(ggplot(data = RWI_plot, aes(x=year, y=RWI, colour = as.factor(indv), group = as.factor(indv)))+
+  geom_line())
+    y$year <- rownames(y)
+    return(y)
+  })
+
+RWI$Dendro_Pino$year <- ifelse(RWI$Dendro_Pino$year < 2000, NA, RWI$Dendro_Pino$year)
+RWI$Dendro_Retama$year <- ifelse(RWI$Dendro_Retama$year < 2008, NA, RWI$Dendro_Retama$year)
+RWI$Dendro_Enebro$year <- ifelse(RWI$Dendro_Enebro$year < 1988, NA, RWI$Dendro_Enebro$year)
+RWI$Dendro_Sabina$year <- ifelse(RWI$Dendro_Sabina$year < 1984, NA, RWI$Dendro_Sabina$year)
+
+RWI <- lapply(RWI, function(x){
+  x <- x[complete.cases(x$year), ]
+  x$year <- NULL
+  print(rwi.stats(x, period = "max",method =  "spearman"))
+  return(x)
+})
+
+
+cronologia <- lapply(RWI, function(y){
+    y <- chron(x= y,prefix= "", biweight = TRUE, prewhiten = T, se.fit = TRUE)
+    print(plot.crn(y, add.spline = TRUE, nyrs = NULL, f=0.5, crn.line.col="grey", spline.line.col = "red", samp.depth.col="grey90" ))
+
+  return(y)
+})
+
+```
+
+```{r Histograma tmax y tmin, include=FALSE}
+clima <- clima[ (clima$Date > as.Date("1980/01/12")) & (clima$Date < as.Date("2024/12/31")),]
+clima$Date <- as.Date(clima$Date)
+clima$month <- format( clima$Date, "%m")
+Temperatura <- clima %>%
+  group_by(month) %>%
+  summarise(
+    Tmin = mean(Tmin, na.rm = TRUE),
+    Tmax = mean(Tmax, na.rm = TRUE),
+    Tmean = mean(Tmean, na.rm = TRUE),
+    .groups = "drop")
+Temperatura$month <- c("1","2","3","4","5","6","7","8","9","10","11","12")
+clima$month <- format( clima$Date, "%Y-%m")
+clima$year <- format( clima$Date, "%Y")
+
+prp_month <- as.data.frame(aggregate(data= clima, prp ~ month, sum ))
+prp_month$months <- month(ym(prp_month$month))
+prp <- as.data.frame(aggregate(data= prp_month, prp ~ months, mean ))
+
+
+histograma <-  ggplot()+
+  geom_bar(data = prp, aes(x= as.factor(month), y= prp), stat= "identity", fill= "#00CDCD")+
+  geom_line(data = Temperatura, aes(x= as.factor(month), y= Tmin*2.5, group = 1),lwd=1, color= "#B23AEE")+
+  geom_line(data = Temperatura, aes(x= as.factor(month), y= Tmax*2.5, group = 1),lwd=1, color= "black")+
+  geom_line(data = Temperatura, aes(x= as.factor(month), y= Tmean*2.5, group = 1),lwd=1, color= "#FF4040")+
+  theme(panel.background = element_rect(fill = "white"),axis.text = element_text(colour = "black",size=14),
+         axis.ticks.length.y = unit(.2, "cm"), 
+         axis.ticks.length.x = unit(.2, "cm"),
+         axis.line.x = element_line(colour="black"),
+         axis.line.y = element_line(colour="black"),
+         axis.title.x = element_text(size=14),
+         axis.title.y = element_text(size=14))+
+   scale_y_continuous(expand = c(0,0), name = "precipitation (mm)", limits = c(0,100), sec.axis = sec_axis(~./2.5, name = "Temperature (ºC)"))
+
+
+ prp_month$season <- ifelse(prp_month$months %in% c(12,1,2),"winter",
+       ifelse(prp_month$months %in% c(3,4,5),"spring",
+       ifelse(prp_month$months %in% c(6,7,8),"summer","autom")))
+ prp_month$year <-  as.Date(paste0(prp_month$month, "-01"))
+ prp_month$year <- format(prp_month$year, "%Y")
+ prp_month$year <- as.numeric(prp_month$year)
+  prp_month$year_season = if_else(prp_month$months == 12, prp_month$year + 1, prp_month$year)
+  prp_y_m <- aggregate(data= prp_month, prp ~ year_season + season, sum)
+  prp_y_m$season <- factor(prp_y_m$season, levels= c("autom","summer","spring","winter"))
+prp_y_m$year_season <- ifelse(prp_y_m$year_season == 2025, NA, prp_y_m$year_season)
+prp_y_m <- prp_y_m[complete.cases(prp_y_m$year_season), ]
+Temperatura_y <- clima %>%
+  group_by(year) %>%
+  summarise(
+    Tmin = mean(Tmin, na.rm = TRUE),
+    Tmax = mean(Tmax, na.rm = TRUE),
+    Tmean = mean(Tmean, na.rm = TRUE),
+    .groups = "drop")
+Temperatura_y <- pivot_longer( cols = colnames(Temperatura_y)[colnames(Temperatura_y) != "year"],
+              names_to = "Temp",
+              values_to = "value",
+              data = Temperatura_y)
+
+
+
+
+
+precipt <- ggplot()+
+  geom_bar(data = prp_y_m, aes(x= as.factor(year_season), y= as.numeric(prp), fill= season), stat= "identity")+
+  scale_fill_manual(values = c("#FFA54F","#EE5C42","darkolivegreen3","#8EE5EE"))+
+  theme(panel.background = element_rect(fill = "white"),axis.text = element_text(colour = "black",size=14),
+         axis.ticks.length.y = unit(.2, "cm"), 
+         axis.ticks.length.x = unit(.2, "cm"),
+         axis.line.x = element_line(colour="black"),
+         axis.line.y = element_line(colour="black"),
+         axis.title.x = element_text(size=14),
+         axis.title.y = element_text(size=14))+
+  scale_y_continuous(expand = c(0,0))
+temp <- ggplot()+
+  geom_point(data = Temperatura_y, aes(x= as.factor(year), y= as.numeric(value), color= Temp))+
+  geom_line(data = Temperatura_y, aes(x= as.factor(year), y= as.numeric(value), color= Temp, group= Temp))+
+  scale_color_manual(values = c("#EE5C42","black","#8EE5EE"))+
+  theme(panel.background = element_rect(fill = "white"),axis.text = element_text(colour = "black",size=14),
+         axis.ticks.length.y = unit(.2, "cm"), 
+         axis.ticks.length.x = unit(.2, "cm"),
+         axis.line.x = element_line(colour="black"),
+         axis.line.y = element_line(colour="black"),
+         axis.title.x = element_text(size=14),
+         axis.title.y = element_text(size=14))+
+  scale_y_continuous(expand = c(0,0))
+
+##miro las tendencias
+Temperatura_y <- split(Temperatura_y, Temperatura_y$Temp)
+lapply(Temperatura_y, function(x){cor.test( as.numeric(x$year), x$value)})
+
+prp_y_m <- split(prp_y_m, prp_y_m$season)
+lapply(prp_y_m, function(x){cor.test( as.numeric(x$year_season), x$prp)})
+
+
+
+plot_grid(temp,precipt, ncol = 1 )
+
+
+
+
+
+
+
+```
+
+```{r relacion_crec clima, include=FALSE}
+clima_list <- list("prp" = data.frame("Date"= clima$Date, "value"= clima$prp), "Tmin" = data.frame("Date"= clima$Date, "value"= clima$Tmin), "Tmax" = data.frame("Date"= clima$Date, "value"= clima$Tmax), "Tmean" = data.frame("Date"= clima$Date, "value"= clima$Tmean))
+
+
+
+clima_list <-lapply(clima_list, function(x){
+  x$year <- as.numeric(format(as.Date(x$Date), "%Y"))
+  x$month <- as.numeric(format(as.Date(x$Date), "%m"))
+  x$Date <- NULL
+  x <- as.data.frame(x)
+  x <- x[complete.cases(x), ]
+  return(x)
+})
+
+clima_list$prp <- as.data.frame(aggregate(data= clima_list$prp, value ~ month +year, sum))
+clima_list$Tmin <- as.data.frame(aggregate(data= clima_list$Tmin, value ~ month +year, mean))
+clima_list$Tmax <- as.data.frame(aggregate(data= clima_list$Tmax, value ~ month +year, mean))
+clima_list$Tmean <- as.data.frame(aggregate(data= clima_list$Tmean, value ~ month +year, mean))
+###añado los valores de NA que no aparecen en el data frame
+clima_list$prp <- rbind(clima_list$prp, data.frame("year"= c(1987,2002,2002,2002),"month"=c(1,6,7,8), "value"= c(110,1,0,0)))
+clima_list$Tmin<- rbind(clima_list$Tmin, data.frame("year"= c(1987,1987,1988,1989,1991,1991,1991,1991,1992),"month"=c(1,8,9,8,3,8,9,10,1), "value"= c(4,19,17,21.4,9,18,14,11,2)))
+clima_list$Tmax<- rbind(clima_list$Tmax, data.frame("year"= c(1987,1987,1988,1989,1991,1991,1991,1992),"month"=c(1,8,9,8,8,9,10,1), "value"= c(17.4,35,37.8,33.6,23.4,33,27,17)))
+clima_list$Tmean<- rbind(clima_list$Tmean, data.frame("year"= c(1987,1987,1988,1989,1991,1991,1991,1991,1992),"month"=c(1,8,9,8,3,8,9,10,1), "value"= c(12.3,24.5,24.5,26,14.6,25.5,24.1,18.3,11.3)))
+
+
+clima_list_wide <- lapply(clima_list, function(x){ x <- pivot_wider(data = x, names_from = "month", values_from = "value") })
+
+##correlacion clima
+
+
+correlacion_clima <- lapply(cronologia, function(x){
+  coorrelation <- list()
+  coorrelation$prep <- dcc(chrono= as.data.frame(x) , climate = list(prep= as.data.frame( clima_list_wide$prp)),selection = -9:9, method = "correlation", win_size = 15,win_offset = 1, start_last = TRUE, timespan = NULL, var_names = NULL, ci=0.05, boot = "exact", sb = F)
+  coorrelation$Tmin <- dcc(chrono= as.data.frame(x) , climate = list(Tmin= as.data.frame( clima_list_wide$Tmin)),selection = -9:9, method = "correlation", win_size = 15,win_offset = 1, start_last = TRUE, timespan = NULL, var_names = NULL, ci=0.05, boot = "exact", sb = F)
+  coorrelation$Tmax <- dcc(chrono= as.data.frame(x) , climate = list(Tmax= as.data.frame( clima_list_wide$Tmax)),selection = -9:9, method = "correlation", win_size = 15,win_offset = 1, start_last = TRUE, timespan = NULL, var_names = NULL, ci=0.05, boot = "exact", sb = F)
+  coorrelation$Tmean <- dcc(chrono= as.data.frame(x) , climate = list(Tmean= as.data.frame( clima_list_wide$Tmean)),selection = -9:9, method = "correlation", win_size = 15,win_offset = 1, start_last = TRUE, timespan = NULL, var_names = NULL, ci=0.05, boot = "exact", sb = F)
+  coorrelation <- lapply(coorrelation, function(y){
+    y <- y$coef
+   y$month <- as.factor(y$month)
+  y$month <- relevel(y$month,"Sep","Oct" , "Nov", "Dec", "JAN" , "FEB", "MAR", "APR" , "MAY", "JUN", "JUL" , "AUG", "SEP")
+  return(y)
+  })
+  return(coorrelation)
+  }) ##########mirar con Eli
+
+plot_corclima <- lapply(correlacion_clima, function(x){
+  x <- do.call(rbind, Map(data.frame, x))
+ x <- ggplot(x, aes(month,coef, fill = varname))+
+  geom_rect(data = data.frame(x = seq(1, length(levels(x$month)), 2)),
+  aes(xmin = x - 0.5, xmax = x + 0.5, ymin = -Inf, ymax = Inf),
+  inherit.aes = FALSE,
+  fill = "grey85",
+  alpha = 0.7)+
+  geom_bar(stat = "identity", position = "dodge", show.legend = T)+
+  theme(panel.background = element_rect(fill = "white"),ayis.text = element_text(colour = "black",size=17),
+        axis.ticks.length.y = unit(.2, "cm"),
+        axis.ticks.length.x = unit(.2, "cm"),
+        axis.line.x = element_line(colour="black"),
+        axis.line.y = element_line(colour="black"),
+        axis.title.x = element_text(size=14),
+        axis.title.y = element_text(size=14),
+        plot.title = element_text(hjust = 0.5))+
+  scale_x_discrete(labels= c("s","o", "n", "d", "J","F","M","A","M","J","J","A","S" ))+
+  labs( y ="Pearson correlation")+
+  scale_y_continuous(limits = c(-0.7,0.7) ,breaks =  round(seq(from= -0.6, to= 0.6, by=0.2),1))+
+    scale_fill_manual(values = c("#00CDCD", "#FF4040","black","#B23AEE"))
+  
+  return(x)
+  
+}) ##########mirar con Eli
+
+##calculo el r critico
+r_critico <- function(n, p_value){
+  if(p_value == 0.05){
+    t_crit_05 <- qt(0.975, df = n - 2)
+  r_crit <- t_crit_05 / sqrt(t_crit_05^2 + (n - 2))}
+  if(p_value == 0.01){
+    t_crit_05 <- qt(0.995, df = n - 2)
+  r_crit <- t_crit_05 / sqrt(t_crit_05^2 + (n - 2))}
+  return(r_crit)
+  
+  
+}
+r_critico(25, 0.01) ##pino
+r_critico(25, 0.05) ##pino
+
+r_critico(16, 0.01) ##retama
+r_critico(16, 0.05) ##retama
+
+r_critico(36, 0.01) ##Enebro
+r_critico(36, 0.05) ##Enebro
+
+r_critico(40, 0.01) ##Sabina
+r_critico(40, 0.05) ##Sabina
+
+######dibujo las lineas
+plot_corclima$Dendro_Pino <- plot_corclima$Dendro_Pino + geom_hline(yintercept=c(0), color="black")+ geom_hline(yintercept = c(0.5,-0.5), linetype= 2, lwd = 0.7) + geom_hline(yintercept = c(0.39,-0.39), linetype= 4, lwd = 1.5)
+
+plot_corclima$Dendro_Retama <- plot_corclima$Dendro_Retama + geom_hline(yintercept=c(0), color="black")+ geom_hline(yintercept = c(0.62,-0.62), linetype= 2, lwd = 0.7) + geom_hline(yintercept = c(0.49,-0.49), linetype= 4, lwd = 1.5)
+
+plot_corclima$Dendro_Enebro <- plot_corclima$Dendro_Enebro + geom_hline(yintercept=c(0), color="black")+ geom_hline(yintercept = c(0.42,-0.42), linetype= 2, lwd = 0.7) + geom_hline(yintercept = c(0.32,-0.32), linetype= 4, lwd = 1.5)
+
+plot_corclima$Dendro_Sabina <- plot_corclima$Dendro_Sabina + geom_hline(yintercept=c(0), color="black")+ geom_hline(yintercept = c(0.40,-0.40), linetype= 2, lwd = 0.7) + geom_hline(yintercept = c(0.31,-0.31), linetype= 4, lwd = 1.5)
+
+plot_grid(plot_corclima$Dendro_Pino, plot_corclima$Dendro_Retama, plot_corclima$Dendro_Enebro, plot_corclima$Dendro_Sabina, ncol = 2)
+#######seasonal clima
+clima_list <- bind_rows(clima_list, .id = "variable")
+clima_list <- split(clima_list, clima_list$variable)
+
+
+clima_list_season <- lapply(clima_list, function(x){
+  
+  x$season <- ifelse(x$month %in% c(12,1,2),"winter",
+       ifelse(x$month %in% c(3,4,5),"spring",
+       ifelse(x$month %in% c(6,7,8),"summer","autom")))
+  x$year_season = if_else(x$month == 12, x$year + 1, x$year)
+  y <- if(unique(x$variable == "prp")){aggregate(data= x, value ~ year + season, sum)} else{aggregate(data= x, value ~ year + season, mean)}
+  return(y)
+})
+clima_season_wide <- lapply(clima_list_season, function(x){ x <-as.data.frame(pivot_wider(data = x, names_from = "season", values_from = "value"))
+                                                           rownames(x) <- x$year
+                                                           x$year <- NULL
+                                                           return(x)
+                                                           })
+
+variables <- names(clima_season_wide)
+results <- data.frame()
+
+
+clima_season <- lapply(cronologia, function(x){
+  clima_s <- clima_season_wide
+  
+  r <- 0
+  while (r <  length(clima_season_wide)) {
+    r <-  r +1
+    clima_var <- clima_s[[r]][intersect(rownames(x), rownames(clima_s[[r]])), , drop = FALSE]
+    
+for (s in colnames(clima_var)) { 
+  test <- cor.test(x[,1], clima_var[,s])
+results <- rbind(results, data.frame(
+    season = s,
+    r = test$estimate,
+    p = test$p.value,
+    variable =variables[r]
+))}}
+  results$sig <-  ifelse(results$p < 0.05, "sig", " ")
+  
+ return(results)
+  
+  
+})
+
+plot_clima_season <- lapply(clima_season, function(x){
+  x$season <- factor(x$season, levels = c("spring","summer", "autom","winter"  ))
+  x <- ggplot(x, aes(season,r, fill = variable))+
+  geom_bar(stat = "identity", position = "dodge", show.legend = T)+
+  theme(panel.background = element_rect(fill = "white"),ayis.text = element_text(colour = "black",size=17),
+        axis.ticks.length.y = unit(.2, "cm"),
+        axis.ticks.length.x = unit(.2, "cm"),
+        axis.line.x = element_line(colour="black"),
+        axis.line.y = element_line(colour="black"),
+        axis.title.x = element_text(size=14),
+        axis.title.y = element_text(size=14),
+        plot.title = element_text(hjust = 0.5))+
+  labs( y ="Pearson correlation")+
+  scale_y_continuous(limits = c(-0.7,0.7) ,breaks =  round(seq(from= -0.6, to= 0.6, by=0.2),1))+
+    scale_fill_manual(values = c("#00CDCD", "#FF4040","black","#B23AEE"))
+  return(x)
+  })
+
+plot_clima_season$Dendro_Pino <- plot_clima_season$Dendro_Pino + geom_hline(yintercept=c(0), color="black")+ geom_hline(yintercept = c(0.5,-0.5), linetype= 2, lwd = 0.7) + geom_hline(yintercept = c(0.39,-0.39), linetype= 4, lwd = 1.5)
+
+plot_clima_season$Dendro_Retama <- plot_clima_season$Dendro_Retama + geom_hline(yintercept=c(0), color="black")+ geom_hline(yintercept = c(0.62,-0.62), linetype= 2, lwd = 0.7) + geom_hline(yintercept = c(0.49,-0.49), linetype= 4, lwd = 1.5)
+
+plot_clima_season$Dendro_Enebro <- plot_clima_season$Dendro_Enebro + geom_hline(yintercept=c(0), color="black")+ geom_hline(yintercept = c(0.42,-0.42), linetype= 2, lwd = 0.7) + geom_hline(yintercept = c(0.32,-0.32), linetype= 4, lwd = 1.5)
+
+plot_clima_season$Dendro_Sabina <- plot_clima_season$Dendro_Sabina + geom_hline(yintercept=c(0), color="black")+ geom_hline(yintercept = c(0.40,-0.40), linetype= 2, lwd = 0.7) + geom_hline(yintercept = c(0.31,-0.31), linetype= 4, lwd = 1.5)
+
+
+
+```
+
+```{r SPEI, include=FALSE}
+SPEI <- pivot_longer(SPEI, cols = colnames(SPEI)[colnames(SPEI) != "DATA"],
+              names_to = "duracion",
+              values_to = "SPEI")
+SPEI <- split(SPEI, SPEI$duracion)
+
+SPEI <- lapply(SPEI, function(x){
+  x$month <- substr(x$DATA, 1, 3)
+  x$year <- as.numeric(substr(x$DATA, 4, 7))
+  x$month <- match(x$month, month.abb)
+  x$year <- ifelse(x$year < 1970 |x$year > 2025 , NA, x$year)
+  x <- x[complete.cases(x), ]
+  x$DATA <- NULL
+  x$duracion <- NULL
+  x <- pivot_wider(data = x, names_from = "month", values_from = "SPEI")
+
+  return(x)
+})
+
+
+result <- data.frame()
+crecim_SPEI <- lapply(cronologia, function(x){
+  r <- 0
+  while(r < length(SPEI)){
+    r <- r +1
+    newres <- dcc(chrono= as.data.frame(x) , climate = list( SPEI = as.data.frame(SPEI[[r]])),selection = 1:12, method = "correlation", win_size = 15,win_offset = 1, start_last = TRUE, timespan = NULL, var_names = NULL, ci=0.05, boot = "exact", sb = F)
+    newres <- newres$coef
+    newres$lenght <- names(SPEI[r])
+    result <- rbind(result, newres)
+  }
+  result$lenght <- substr(result$lenght, 6, 7)
+  result$lenght <- as.numeric(result$lenght)
+ result$month <- as.factor(result$month)
+ result$month <- relevel(result$month, "JAN" , "FEB", "MAR", "APR" , "MAY", "JUN", "JUL" , "AUG", "SEP" , "OCT", "NOV","DEC")
+  return(result)
+})
+
+
+SPEI_plot <- lapply(crecim_SPEI, function(x){
+x$lenght <- ifelse(x$lenght > 12, NA, x$lenght )
+x <- x[complete.cases(x$lenght), ]
+x$coef <- round(x$coef, 3)
+x$id <-  NULL 
+x$varname <- NULL
+x$significant <- NULL
+
+x$month <- factor(x$month, levels = c("JAN","FEB","MAR","APR","MAY","JUN", "JUL","AUG","SEP","OCT","NOV","DEC"))
+x$month <- as.numeric(x$month)
+SPEI_plot <- ggplot(data = as.data.frame(x), aes(x= as.numeric(lenght), y= month, z= coef))+
+           geom_raster(aes(fill= coef), interpolate = T, show.legend = F)+
+  geom_contour(binwidth = 0.05, colour= "black", linetype = 2, alpha= 0.2)+
+  geom_contour(binwidth = 0.1, colour= "black", lwd= 0.05, alpha= 0.5)+
+    geom_text_contour(skip = 0, fontface= "bold", colour = "black", stroke = 0.2)+
+    scale_x_continuous(breaks = 1:12, expand = c(0,0))+
+    scale_y_continuous(breaks = 1:12, expand = c(0,0))+
+  scale_fill_gradientn(
+    colours = c("darkblue","#1C86EE","palegreen1","#7CCD7C","#EE4000","#CD3700"),
+    values = scales::rescale(c(-0.6,0,0.2,0.3,0.5,0.6)),
+    limits= c(-0.7, 0.6))+
+    theme(panel.background = element_rect(fill = "white"),axis.text = element_text(colour = "black",size=17),
+        axis.ticks.length.y = unit(.2, "cm"),
+        axis.ticks.length.x = unit(.2, "cm"),
+        axis.line.x = element_line(colour="black"),
+        axis.line.y = element_line(colour="black"),
+        axis.title.x = element_text(size=14),
+        axis.title.y = element_text(size=14),
+        plot.title = element_text(hjust = 0.5))
+return(SPEI_plot)})
+
+SPEI_plot
+plot_grid(SPEI_plot$Dendro_Pino, SPEI_plot$Dendro_Retama, SPEI_plot$Dendro_Enebro, SPEI_plot$Dendro_Sabina)
+library(svglite)
+ggsave(
+  filename = "SPEI_plot.svg",
+  plot = plot_grid(SPEI_plot$Dendro_Pino, SPEI_plot$Dendro_Retama, SPEI_plot$Dendro_Enebro, SPEI_plot$Dendro_Sabina),
+  device = svglite::svglite,  # Use svglite device
+  width = 8, height = 5,      # Size in inches
+  dpi = 300                   # DPI affects embedded raster resolution
+)
+
+```
+
+```{r isotopos, include=FALSE}
+isotopos <- as.data.frame(isotopos)
+isotopos <- isotopos[complete.cases(isotopos$`DELTA C CORREGIDO`), ]
+isotopos <- isotopos[,c("IND_core","Specie","Year","DELTA C CORREGIDO" )]
+##corrijo el error de datacion de 2020 y 2021 se ha cogido como si fuesen diferentes anillos en retama
+isotopos <- split(isotopos, isotopos$Specie)
+isotopos$retama$Year <- as.numeric(isotopos$retama$Year)
+isotopos$retama$Year <- ifelse(isotopos$retama$Year == 2020, 2021,
+       ifelse(isotopos$retama$Year < 2020, as.numeric(isotopos$retama$Year) +1, isotopos$retama$Year))
+isotopos$retama <-  as.data.frame(aggregate(isotopos$retama, `DELTA C CORREGIDO` ~ Year + IND_core +Specie, mean ))
+isotopos <- do.call(rbind, Map(data.frame, isotopos))
+
+######
+isotopos$Year <- as.numeric(isotopos$Year)
+Pino <- pivot_longer(TRW$Dendro_Pino, cols = colnames(TRW$Dendro_Pino)[colnames(TRW$Dendro_Pino) != "Year"],names_to = "IND_core",values_to = "TRW")
+retama <- pivot_longer(TRW$Dendro_Retama, cols = colnames(TRW$Dendro_Retama)[colnames(TRW$Dendro_Retama) != "Year"],names_to = "IND_core",values_to = "TRW")
+isotopos <- split(isotopos, isotopos$Specie)
+isotopos$pino <- merge(isotopos$pino, Pino, by= c("IND_core", "Year"))
+isotopos$retama <- merge(isotopos$retama, retama, by= c("IND_core", "Year"))
+isotopos <- rbind(isotopos$pino, isotopos$retama)
+
+
+plot_carbono <- ggplot()+
+  geom_boxplot(data = isotopos, aes(x=isotopos$Specie, y= isotopos$DELTA.C.CORREGIDO,fill = Specie), show.legend = F)+
+  scale_y_continuous(limits = c(-30,-23))+
+  theme(panel.background = element_rect(fill = "white"),axis.text = element_text(colour = "black",size=14),
+         axis.ticks.length.y = unit(.2, "cm"), 
+         axis.ticks.length.x = unit(.2, "cm"),
+         axis.line.x = element_line(colour="black"),
+         axis.line.y = element_line(colour="black"),
+         axis.title.x = element_text(size=14),
+         axis.title.y = element_text(size=14))+
+  ylab("deltaCarbono")+
+  scale_fill_manual(values =  c("#8B5A2B","#458B00"))
+
+isotopos$IND_core <- ifelse(isotopos$IND_core == "PIN3808", NA, isotopos$IND_core)
+isotopos <- isotopos[complete.cases(isotopos$IND_core), ]
+media_isotopos <-  aggregate(isotopos, DELTA.C.CORREGIDO ~  Year + Specie, mean)
+
+cronologia_carbono <- ggplot()+
+  geom_line(data = isotopos, aes(x=Year, y= DELTA.C.CORREGIDO, group= IND_core),color= "grey",show.legend = T)+
+  geom_line(data = media_isotopos, aes(x=Year, y= DELTA.C.CORREGIDO),color= "black",show.legend = T, lwd= 1)+
+  theme(panel.background = element_rect(fill = "white"),axis.text = element_text(colour = "black",size=14),
+         axis.ticks.length.y = unit(.2, "cm"), 
+         axis.ticks.length.x = unit(.2, "cm"),
+         axis.line.x = element_line(colour="black"),
+         axis.line.y = element_line(colour="black"),
+         axis.title.x = element_text(size=14),
+         axis.title.y = element_text(size=14))+
+  facet_wrap( ~ Specie, ncol= 1)
+cronologia_carbono
+
+##hacer iWUE articulo de eli Drought	impacts	on	tree	carbon	sequestration	and	water	use	–	evidence	from	intra-annual	tree-ring	characteristics
+
+##1 hago la discriminacion
+isotopos$Delta <- (-8 - (isotopos$DELTA.C.CORREGIDO -2.1))/(1+ ((isotopos$DELTA.C.CORREGIDO -2.1)/1000))
+
+#ci/ca
+isotopos$ci_ca <- (isotopos$Delta -4.4)/(27-4.4)
+
+##WEUi
+isotopos$WUE <- 420*(1- isotopos$ci_ca)/1.6
+
+
+media_WUE <-  aggregate(isotopos, WUE ~  Year + Specie,  FUN = function(x) c(mean = mean(x, na.rm= T), se = se(x)))
+media_WUE <- do.call(data.frame, media_WUE)
+WUE_sppecies <- ggplot()+
+  geom_errorbar(data= media_WUE, aes(x= Year,ymin = WUE.mean - WUE.se, ymax = WUE.mean + WUE.se, color= Specie), width = 0.2,  alpha= 0.5)+
+  geom_line(data = media_WUE, aes(x=Year, y= WUE.mean, colour= Specie),show.legend = F, lwd= 1)+
+  scale_color_manual(values = c("#8B5A2B","#458B00"))+
+  theme(panel.background = element_rect(fill = "white"),axis.text = element_text(colour = "black",size=14),
+         axis.ticks.length.y = unit(.2, "cm"), 
+         axis.ticks.length.x = unit(.2, "cm"),
+         axis.line.x = element_line(colour="black"),
+         axis.line.y = element_line(colour="black"),
+         axis.title.x = element_text(size=14),
+         axis.title.y = element_text(size=14))+
+  ylab("µmol CO2 / mol H2O")
+WUE_sppecies
+ggplotly(WUE_sppecies)
+
+plot_grid(WUE_sppecies,plot_carbono )
+
+```
